@@ -607,4 +607,85 @@ function M.parse(text, checkpoint)
 	return root
 end
 
+local STRING_ESCAPES = {
+	["\\"] = "\\\\",
+	['"'] = '\\"',
+	["\b"] = "\\b",
+	["\t"] = "\\t",
+	["\n"] = "\\n",
+	["\f"] = "\\f",
+	["\r"] = "\\r",
+}
+
+local function stringText(s)
+	if find(s, '[%c"\\]') then
+		s = string.gsub(s, '[%c"\\]', function(c)
+			return STRING_ESCAPES[c] or string.format("\\u%04X", string.byte(c))
+		end)
+	end
+	return '"' .. s .. '"'
+end
+
+local function keyText(k)
+	if match(k, "^[%w_%-]+$") then
+		return k
+	end
+	return stringText(k)
+end
+
+local function sortedKeys(node)
+	local keys = table.clone(node.keys)
+	table.sort(keys)
+	return keys
+end
+
+local function inlineValue(node)
+	local t = node.t
+	if t == "string" then
+		return stringText(node.v)
+	elseif t == "bool" then
+		return node.v and "true" or "false"
+	elseif t == "table" then
+		local parts = {}
+		for _, k in sortedKeys(node) do
+			table.insert(parts, keyText(k) .. " = " .. inlineValue(node.map[k]))
+		end
+		return #parts == 0 and "{}" or "{ " .. table.concat(parts, ", ") .. " }"
+	elseif t == "array" then
+		local parts = {}
+		for _, item in node.items do
+			table.insert(parts, inlineValue(item))
+		end
+		return #parts == 0 and "[]" or "[ " .. table.concat(parts, ", ") .. " ]"
+	elseif node.special then
+		return node.special
+	end
+	return node.v
+end
+
+local function renderLines(node, prefix, out, checkpoint)
+	for _, k in sortedKeys(node) do
+		if checkpoint then
+			checkpoint()
+		end
+		local child = node.map[k]
+		if child.t == "table" and #child.keys > 0 then
+			renderLines(child, prefix .. keyText(k) .. ".", out, checkpoint)
+		else
+			table.insert(out, prefix .. keyText(k) .. " = " .. inlineValue(child))
+		end
+	end
+end
+
+-- Writes a root table node as TOML: one `dotted.path = value` line per value, sorted,
+-- with arrays and the tables inside them inline. Scalars keep their source spelling.
+function M.render(root, checkpoint)
+	local out = {}
+	renderLines(root, "", out, checkpoint)
+	if #out == 0 then
+		return ""
+	end
+	return table.concat(out, "\n") .. "\n"
+end
+
 return M

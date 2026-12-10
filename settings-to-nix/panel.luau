@@ -28,18 +28,29 @@ end
 
 local function exportSection()
 	local lines = {}
+	local conflict = status.state == "conflict"
 	if status.error and status.error ~= "" then
 		table.insert(lines, text(status.error, { color = "error" }))
+	elseif conflict then
+		table.insert(lines, text(noctalia.tr("panel.conflict_body"), { color = "error" }))
+		table.insert(lines, text(status.target or "", { maxLines = 2 }))
 	else
 		local key = status.pending and "panel.export_pending" or "panel.export_current"
 		table.insert(lines, text(noctalia.trp(key, status.values or 0)))
 		table.insert(lines, text(status.target or "", { maxLines = 2 }))
 	end
-	table.insert(lines, ui.button({
-		text = noctalia.tr("panel.export_button"),
-		glyph = "file-export",
-		variant = status.pending and "primary" or "default",
-		onClick = "onExportClicked",
+	table.insert(lines, ui.row({ gap = 8 }, {
+		ui.button({
+			text = noctalia.tr(conflict and "panel.use_gui_button" or "panel.export_button"),
+			glyph = "file-export",
+			variant = (status.pending and not conflict) and "primary" or "default",
+			onClick = "onExportClicked",
+		}),
+		ui.button({
+			text = noctalia.tr(conflict and "panel.use_file_button" or "panel.import_button"),
+			glyph = "file-import",
+			onClick = "onImportClicked",
+		}),
 	}))
 	return section(noctalia.tr("panel.export_title"), lines)
 end
@@ -71,6 +82,10 @@ end
 
 function onExportClicked()
 	send("export")
+end
+
+function onImportClicked()
+	send("import")
 end
 
 function onSettingsClicked()

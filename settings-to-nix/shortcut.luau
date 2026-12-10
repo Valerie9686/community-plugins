@@ -9,9 +9,12 @@ local COMMAND_KEY = "settings_to_nix.command"
 local status = noctalia.state.get(STATUS_KEY) or {}
 
 local function render()
-	local failed = status.error ~= nil and status.error ~= ""
+	local conflict = status.state == "conflict"
+	local failed = conflict or (status.error ~= nil and status.error ~= "")
 	shortcut.setIcon(failed and "alert-triangle" or "snowflake")
-	if failed then
+	if conflict then
+		shortcut.setLabel(noctalia.tr("shortcut.conflict"))
+	elseif failed then
 		shortcut.setLabel(noctalia.tr("shortcut.error"))
 	elseif status.pending then
 		shortcut.setLabel(noctalia.tr("shortcut.pending"))

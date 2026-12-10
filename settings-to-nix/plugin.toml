@@ -1,11 +1,12 @@
 # Settings to Nix. The service mirrors Noctalia's GUI layer (settings.toml in the state
 # dir) into a Nix file that the user backs up and, run by hand with nix-build, writes
-# settings.toml back on a new install. The shortcut tile opens the panel (right-click
+# settings.toml back on a new install. With `sync` on, a Nix file changed from outside is
+# written into settings.toml as well. The shortcut tile opens the panel (right-click
 # exports). Nothing is built or switched by the plugin.
 
 id = "dmopp/settings-to-nix"
 name = "Settings to Nix"
-version = "1.0.2"
+version = "1.1.0"
 plugin_api = 24
 author = "dMopp"
 license = "MIT"
@@ -22,6 +23,27 @@ description_key = "settings.target_path.description"
 default = "~/.config/noctalia/gui-settings.nix"
 extensions = [".nix"]
 
+[[setting]]
+key = "sync"
+type = "bool"
+label_key = "settings.sync.label"
+description_key = "settings.sync.description"
+default = false
+
+[[setting]]
+key = "local_keys"
+type = "string_list"
+label_key = "settings.local_keys.label"
+description_key = "settings.local_keys.description"
+default = []
+
+[[setting]]
+key = "strip_keys"
+type = "string_list"
+label_key = "settings.strip_keys.label"
+description_key = "settings.strip_keys.description"
+default = []
+
 [[shortcut]]
 id = "export"
 entry = "shortcut.luau"
@@ -30,7 +52,7 @@ entry = "shortcut.luau"
 id = "panel"
 entry = "panel.luau"
 width = 420
-height = 330
+height = 380
 placement = "attached"
 position = "top_right"
 

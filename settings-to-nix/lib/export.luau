@@ -72,6 +72,99 @@ function M.excluded(patterns, path)
 	return false
 end
 
+-- Compiled patterns for the paths that never reach the file: the built-in ones and the
+-- `local_keys` setting, plus `strip_keys` when `withStrip` is set.
+function M.patterns(cfg, withStrip)
+	local list = table.clone(EXCLUDE)
+	for _, p in cfg.localKeys or {} do
+		table.insert(list, p)
+	end
+	if withStrip then
+		for _, p in cfg.stripKeys or {} do
+			table.insert(list, p)
+		end
+	end
+	return M.compilePatterns(list)
+end
+
+-- Removes every subtree whose path matches a pattern and returns them as
+-- { path = { key, ... }, node = node }; prunes tables left empty.
+function M.take(node, patterns, checkpoint, path, out)
+	path = path or {}
+	out = out or {}
+	if #patterns == 0 then
+		return out
+	end
+	local kept = {}
+	for _, k in node.keys do
+		if checkpoint then
+			checkpoint()
+		end
+		local child = node.map[k]
+		local childPath = table.clone(path)
+		table.insert(childPath, k)
+		if M.excluded(patterns, childPath) then
+			table.insert(out, { path = childPath, node = child })
+			node.map[k] = nil
+		elseif child.t == "table" then
+			local before = #child.keys
+			M.take(child, patterns, checkpoint, childPath, out)
+			if before > 0 and #child.keys == 0 then
+				node.map[k] = nil
+			else
+				table.insert(kept, k)
+			end
+		else
+			table.insert(kept, k)
+		end
+	end
+	node.keys = kept
+	return out
+end
+
+function M.signature(path)
+	local info = path and noctalia.fileInfo(path)
+	if not info then
+		return "-"
+	end
+	return `{info.mtime}:{info.size}`
+end
+
+-- Parses settings.toml. Returns the root table node (empty when there is no file), or
+-- nil and an error message.
+function M.readState(checkpoint)
+	local source = M.settingsPath()
+	if not noctalia.fileExists(source) then
+		return { t = "table", map = {}, keys = {} }
+	end
+	local text, readErr = noctalia.readFile(source)
+	if not text then
+		return nil, noctalia.tr("errors.read", { path = source, error = tostring(readErr) })
+	end
+	local parsed, parseErr = toml.parse(text, checkpoint)
+	if not parsed then
+		return nil, noctalia.tr("errors.parse", { path = source, error = parseErr })
+	end
+	return parsed
+end
+
+local SETTINGS_OPEN = "\nlet\n  settings = "
+local SETTINGS_CLOSE = ";\n  settingsToml = "
+
+-- The rendered settings inside a file this plugin wrote, or nil when the text does not
+-- have that shape (edited by hand, git conflict markers).
+function M.settingsOf(text)
+	local _, from = string.find(text or "", SETTINGS_OPEN, 1, true)
+	if not from then
+		return nil
+	end
+	local to = string.find(text, SETTINGS_CLOSE, from + 1, true)
+	if not to then
+		return nil
+	end
+	return string.sub(text, from + 1, to - 1)
+end
+
 local function countValues(node)
 	if node.t ~= "table" then
 		return 1
@@ -115,10 +208,10 @@ local function filter(node, path, patterns, stats, checkpoint)
 	node.keys = kept
 end
 
-local function header(source, name)
+local function header(name)
 	return table.concat({
 		"# Noctalia settings, mirrored from the GUI by the " .. MARKER .. " plugin",
-		"# (" .. source .. "). Every export overwrites this file.",
+		"# (settings.toml in Noctalia's state directory). Every export overwrites this file.",
 		"#",
 		"# This file is your backup: keep it somewhere safe, for example in git.",
 		"#",
@@ -225,25 +318,19 @@ function M.plan(cfg, checkpoint)
 		return nil, targetErr
 	end
 
-	local source = M.settingsPath()
-	local root = { t = "table", map = {}, keys = {} }
-	if noctalia.fileExists(source) then
-		local text, readErr = noctalia.readFile(source)
-		if not text then
-			return nil, noctalia.tr("errors.read", { path = source, error = tostring(readErr) })
-		end
-		local parsed, parseErr = toml.parse(text, checkpoint)
-		if not parsed then
-			return nil, noctalia.tr("errors.parse", { path = source, error = parseErr })
-		end
-		root = parsed
+	local root, stateErr = M.readState(checkpoint)
+	if not root then
+		return nil, stateErr
 	end
 
-	local stats = { values = 0, excluded = 0, skipped = 0 }
-	filter(root, {}, M.compilePatterns(EXCLUDE), stats, checkpoint)
+	local stats = { values = 0, excluded = 0, skipped = 0, stripped = 0 }
+	stats.stripped = #M.take(root, M.compilePatterns(cfg.stripKeys), checkpoint)
+	filter(root, {}, M.patterns(cfg, false), stats, checkpoint)
 
+	local settings = nix.render(root, "  ", checkpoint)
 	return {
-		content = header(source, string.match(target, "[^/]*$")) .. script(nix.render(root, "  ", checkpoint)),
+		content = header(string.match(target, "[^/]*$")) .. script(settings),
+		settings = settings,
 		current = current,
 		target = target,
 		stats = stats,

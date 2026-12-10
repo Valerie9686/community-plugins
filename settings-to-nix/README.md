@@ -11,7 +11,7 @@ one.
 > and commit it regularly. Restoring brings back the state of the file you saved.
 >
 > The plugin never builds, switches or changes your system configuration, and nothing
-> reads the file until you run it.
+> reads the file until you run it (or turn on [two-way sync](#sharing-one-file-between-devices-two-way-sync)).
 
 ## Plugin
 
@@ -176,6 +176,43 @@ It runs at login and on every switch. With Home Manager, put the same shell line
 `home.activation.<name> = lib.hm.dag.entryAfter [ "writeBoundary" ] '' … '';`. The file
 has to be tracked by git when your configuration is a flake.
 
+### Sharing one file between devices (two-way sync)
+
+By default the plugin only exports. When several devices write the same file (for
+example through a shared git repository), each one would overwrite the others' settings
+with its own. Turn on **Two-way sync** on every device to make the file the shared state:
+
+- You change a setting in the GUI: the file follows, as before.
+- The file changes from outside (a `git pull`): the plugin writes it into
+  `settings.toml`, and Noctalia reloads it on its own. No rebuild, no restart. A setting
+  removed from the file is removed from the GUI layer too.
+- Both changed since they last matched (or sync was just turned on and they differ): the
+  plugin touches neither and reports a conflict. Open the panel and choose **Keep Nix
+  file** or **Keep GUI settings**.
+
+The plugin tells which side changed by keeping a copy of the last state both agreed on
+in its data directory. It never exports over a file that changed from outside, and a
+file it cannot evaluate (for example one with git conflict markers) is reported as an
+error and left alone.
+
+Two lists say which settings stay out of the file. Both take dotted paths; `*` matches
+exactly one level, and a path that names a table covers everything below it.
+
+- **Local keys** belong to the device, for example `lockscreen_widgets` (positions per
+  monitor). They are not exported, and an import leaves them as they are.
+- **Strip keys** are set by your Nix configuration in `~/.config/noctalia/*.toml`, for
+  example `theme`. Noctalia lets `settings.toml` win over those files, so the plugin
+  removes these keys from `settings.toml` whenever they appear, and your configuration's
+  value applies. They are not exported. This works without sync as well.
+
+Before the plugin replaces `settings.toml` it checks the new file with
+`noctalia config validate`, makes sure the GUI did not save in the meantime, and keeps
+the previous file as `settings.before-import.toml` in its data directory.
+
+Reading the file needs `nix-instantiate` on `PATH`. Only the settings are evaluated, so
+`nixpkgs` is not needed for it. Plugins newly listed by an import may only be installed
+on Noctalia's next start.
+
 ### Where the buttons are
 
 You do not need a button: the file is always current. A button only shows the status
@@ -261,12 +298,18 @@ pkgs.writeShellScriptBin "noctalia-restore-settings" ''
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
 | `target_path` | `file` | `~/.config/noctalia/gui-settings.nix` | The Nix file the settings are mirrored to, kept up to date on every GUI change. Put it somewhere you back up. |
+| `sync` | `bool` | `false` | Also import: write the file into `settings.toml` when it changes from outside. |
+| `local_keys` | `string_list` | `[]` | Device-specific settings: not exported, untouched by an import. |
+| `strip_keys` | `string_list` | `[]` | Settings your Nix configuration owns: not exported, removed from `settings.toml`. |
 
 ## IPC
 
 ```sh
-# Export now (same as right-clicking the tile)
+# Export now (same as right-clicking the tile); with sync, the GUI settings win
 noctalia msg plugin dmopp/settings-to-nix:service all export
+
+# Import now: make settings.toml match the file; works without sync too
+noctalia msg plugin dmopp/settings-to-nix:service all import
 ```
 
 Use it from scripts, for example to export right before you commit your
@@ -278,13 +321,16 @@ configuration.
   wrote itself (recognized by its first line). If anything else is at the target path,
   including a file it cannot read, a directory or a dangling symlink, the export stops
   with an error. The check runs again right before the file is replaced.
-- **Files written:** only the target file. An export writes into a private directory
-  that `mktemp -d` creates next to the target (`.settings-to-nix.XXXXXX`, mode 0700),
-  then renames the file over the target and removes the directory. The plugin never
-  writes `settings.toml`; only the restore command you run yourself does.
+- **Files written:** the target file, and a copy of the last synced settings in the
+  plugin's data directory. An export writes into a private directory that `mktemp -d`
+  creates next to the target (`.settings-to-nix.XXXXXX`, mode 0700), then renames the
+  file over the target and removes the directory. `settings.toml` is only written when
+  you ask for it: with two-way sync, with strip keys, or by an import you start yourself.
 - **Processes:** `mktemp -d` and `rmdir` for that directory, and
   `nix-instantiate --parse` on the new file before it replaces the old one (skipped when
-  `nix-instantiate` is not on `PATH`). There is no network access.
+  `nix-instantiate` is not on `PATH`). An import runs `nix-instantiate --eval` on the
+  target file and `noctalia config validate` on the new `settings.toml`. There is no
+  network access.
 - **A failed write** (for example a directory your user may not write to) is shown once
   and retried when a setting or the target path changes. After fixing the cause,
   right-click the tile (or use the panel or IPC) to export right away.
